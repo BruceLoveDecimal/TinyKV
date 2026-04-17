@@ -1,5 +1,9 @@
 package engine
 
+import (
+	"coredb/internal/utils"
+)
+
 // Iterator is the common interface for all iterators in the engine.
 type Iterator interface {
 	// Valid returns true if the iterator is positioned at a valid entry.
@@ -23,19 +27,73 @@ type Iterator interface {
 // numbers so that newer versions shadow older ones.
 type MergeIterator struct {
 	children []Iterator
-	// TODO: min-heap over child iterators
+	current  int // -1 means invalid
 }
 
 // NewMergeIterator creates a MergeIterator over the provided iterators.
 // iters[0] has the highest priority (most recent, e.g. MemTable).
 func NewMergeIterator(iters []Iterator) *MergeIterator {
-	panic("not implemented")
+	return &MergeIterator{children: iters, current: -1}
 }
 
-func (m *MergeIterator) Valid() bool        { panic("not implemented") }
-func (m *MergeIterator) Key() []byte        { panic("not implemented") }
-func (m *MergeIterator) Value() []byte      { panic("not implemented") }
-func (m *MergeIterator) Next()              { panic("not implemented") }
-func (m *MergeIterator) SeekToFirst()       { panic("not implemented") }
-func (m *MergeIterator) Seek(key []byte)    { panic("not implemented") }
-func (m *MergeIterator) Close() error       { panic("not implemented") }
+func (m *MergeIterator) Valid() bool {
+	return m.current >= 0 && m.children[m.current].Valid()
+}
+
+func (m *MergeIterator) Key() []byte {
+	if m.current >= 0 {
+		return m.children[m.current].Key()
+	}
+	return nil
+}
+
+func (m *MergeIterator) Value() []byte {
+	if m.current >= 0 {
+		return m.children[m.current].Value()
+	}
+	return nil
+}
+
+func (m *MergeIterator) Next() {
+	if m.current < 0 {
+		return
+	}
+	m.children[m.current].Next()
+	m.findSmallest()
+}
+
+func (m *MergeIterator) SeekToFirst() {
+	for _, it := range m.children {
+		it.SeekToFirst()
+	}
+	m.findSmallest()
+}
+
+func (m *MergeIterator) Seek(key []byte) {
+	for _, it := range m.children {
+		it.Seek(key)
+	}
+	m.findSmallest()
+}
+
+func (m *MergeIterator) Close() error {
+	var firstErr error
+	for _, it := range m.children {
+		if err := it.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func (m *MergeIterator) findSmallest() {
+	m.current = -1
+	for i, it := range m.children {
+		if !it.Valid() {
+			continue
+		}
+		if m.current < 0 || utils.CompareInternalKeys(it.Key(), m.children[m.current].Key()) < 0 {
+			m.current = i
+		}
+	}
+}
